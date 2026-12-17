@@ -1,6 +1,6 @@
-## v1.6.1-pre.3 (prerelease)
+## v1.6.1 (patch)
 
-Changes since v1.6.1-pre.2:
+Changes since v1.6.0:
 
-- Bump the microsoft group with 1 update (dependabot[bot])
+- ci: call the shared Update SDKs workflow instead of the inline script (#119) (matt-edmondson)
 
