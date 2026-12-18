@@ -504,6 +504,51 @@ public class InvokerTests
 	}
 
 	[TestMethod]
+	public void InvokeAsyncLambdaWithATokenBlocksUntilCompletionAndPropagates()
+	{
+		// Without the token overloads these calls bound to Invoke<Task>(Func<Task>, CancellationToken) and
+		// returned at the lambda's first await, losing what it threw after it (#121).
+		Invoker invoker = new();
+		using CancellationTokenSource cancellation = new();
+		bool finished = false;
+		int result = 0;
+
+		Exception? caught = RunOnWorkerWhilePumping(invoker, () =>
+		{
+			invoker.Invoke(async () =>
+			{
+				await Task.Delay(50).ConfigureAwait(false);
+				finished = true;
+			}, cancellation.Token);
+			result = invoker.Invoke(async () =>
+			{
+				await Task.Yield();
+				return 5;
+			}, cancellation.Token);
+			invoker.Invoke(async () =>
+			{
+				await Task.Delay(50).ConfigureAwait(false);
+				throw new InvalidOperationException("boom");
+			}, cancellation.Token);
+		});
+
+		Assert.IsTrue(finished, "Invoke should block until the async lambda has finished.");
+		Assert.AreEqual(5, result);
+		Assert.IsNotNull(caught, "Invoke should rethrow an exception thrown after the lambda's first await.");
+		Assert.AreEqual("boom", caught.Message);
+	}
+
+	[TestMethod]
+	public void InvokeAsyncFunctionWithATokenNullShouldThrowArgumentNullException()
+	{
+		Invoker invoker = new();
+		Func<Task> asyncAction = null!;
+		Func<Task<int>> asyncFunction = null!;
+		Assert.ThrowsExactly<ArgumentNullException>(() => invoker.Invoke(asyncAction, CancellationToken.None));
+		Assert.ThrowsExactly<ArgumentNullException>(() => invoker.Invoke(asyncFunction, CancellationToken.None));
+	}
+
+	[TestMethod]
 	public async Task InvokeAsyncAsyncFunctionNullShouldThrowArgumentNullException()
 	{
 		Invoker invoker = new();

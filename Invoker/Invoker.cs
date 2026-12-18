@@ -449,6 +449,42 @@ public class Invoker(int beginInvokeCapacity)
 	public TReturn Invoke<TReturn>(Func<Task<TReturn>> func) => InvokeAsync(func, CancellationToken.None).GetAwaiter().GetResult();
 
 	/// <summary>
+	/// Invokes the specified asynchronous function and blocks until the task it returns completes,
+	/// unless it is cancelled before the owner thread starts it.
+	/// </summary>
+	/// <param name="func">The asynchronous function to invoke.</param>
+	/// <param name="cancellationToken">
+	/// A token that withdraws the function while it is still queued. Once the owner thread has started
+	/// the function, cancelling the token has no effect on it; pass the token into the function to stop
+	/// its own work.
+	/// </param>
+	/// <exception cref="ArgumentNullException">Thrown when the function is null.</exception>
+	/// <exception cref="OperationCanceledException">Thrown when the token is cancelled before the owner thread starts the function.</exception>
+	/// <remarks>
+	/// See <see cref="Invoke(Func{Task})"/>. Without this overload an async lambda passed with a token would bind to
+	/// <see cref="Invoke{TReturn}(Func{TReturn}, CancellationToken)"/>, which returns at the lambda's first await
+	/// and loses any exception thrown after it (#121).
+	/// </remarks>
+	// See Invoke(Action): GetResult() keeps the stack trace of the code that actually failed.
+	public void Invoke(Func<Task> func, CancellationToken cancellationToken) => InvokeAsync(func, cancellationToken).GetAwaiter().GetResult();
+
+	/// <summary>
+	/// Invokes the specified asynchronous function, blocks until the task it returns completes, and returns its result,
+	/// unless it is cancelled before the owner thread starts it.
+	/// </summary>
+	/// <typeparam name="TReturn">The type of the result.</typeparam>
+	/// <param name="func">The asynchronous function to invoke.</param>
+	/// <param name="cancellationToken">
+	/// A token that withdraws the function while it is still queued; see <see cref="Invoke(Func{Task}, CancellationToken)"/>.
+	/// </param>
+	/// <returns>The result of the task returned by <paramref name="func"/>.</returns>
+	/// <exception cref="ArgumentNullException">Thrown when the function is null.</exception>
+	/// <exception cref="OperationCanceledException">Thrown when the token is cancelled before the owner thread starts the function.</exception>
+	/// <remarks>See <see cref="Invoke(Func{Task}, CancellationToken)"/>.</remarks>
+	// See Invoke(Action): GetResult() keeps the stack trace of the code that actually failed.
+	public TReturn Invoke<TReturn>(Func<Task<TReturn>> func, CancellationToken cancellationToken) => InvokeAsync(func, cancellationToken).GetAwaiter().GetResult();
+
+	/// <summary>
 	/// Invokes the specified <see cref="ValueTask"/>-returning function and waits for the operation it returns to complete.
 	/// </summary>
 	/// <param name="func">The asynchronous function to invoke.</param>
