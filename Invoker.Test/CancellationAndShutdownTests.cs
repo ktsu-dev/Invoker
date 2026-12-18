@@ -129,6 +129,44 @@ public sealed class CancellationAndShutdownTests
 	}
 
 	[TestMethod]
+	public void CancellingTheTokenReleasesABlockedAsyncInvokeAndTheFunctionNeverRuns()
+	{
+		Invoker invoker = new();
+		using CancellationTokenSource cancellation = new();
+		int ran = 0;
+		OperationCanceledException? caught = null;
+
+		Thread worker = new(() =>
+		{
+			try
+			{
+				_ = invoker.Invoke(async () =>
+				{
+					Interlocked.Increment(ref ran);
+					await Task.Yield();
+					return 5;
+				}, cancellation.Token);
+			}
+			catch (OperationCanceledException ex)
+			{
+				caught = ex;
+			}
+		})
+		{
+			IsBackground = true,
+		};
+		worker.Start();
+		Assert.IsTrue(SpinWait.SpinUntil(() => !invoker.TaskQueue.IsEmpty, Bound), "The worker should queue its function.");
+
+		cancellation.Cancel();
+
+		Assert.IsTrue(worker.Join(Bound), "Cancelling the token should release the blocked caller.");
+		Assert.IsNotNull(caught, "The caller should see an OperationCanceledException.");
+		invoker.DoInvokes();
+		Assert.AreEqual(0, ran, "A function withdrawn while queued should never run.");
+	}
+
+	[TestMethod]
 	public void OnTheOwnerThreadACancelledTokenThrowsAndAnUncancelledOneRunsInline()
 	{
 		Invoker invoker = new();

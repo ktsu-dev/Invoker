@@ -24,12 +24,14 @@ public class LanguageVersionTests
 
 		public static class Consumer
 		{
-			public static async Task RunAsync(ktsu.Invoker.Invoker inv)
+			public static async Task RunAsync(ktsu.Invoker.Invoker inv, System.Threading.CancellationToken ct)
 			{
 				await inv.InvokeAsync(async () => { await Task.Delay(1); });
 				int r = await inv.InvokeAsync(async () => { await Task.Delay(1); return 5; });
 				inv.Invoke(async () => { await Task.Delay(1); });
 				int s = inv.Invoke(async () => { await Task.Delay(1); return 5; });
+				inv.Invoke(async () => { await Task.Delay(1); }, ct);
+				int u = inv.Invoke(async () => { await Task.Delay(1); return 5; }, ct);
 				await inv.InvokeAsync(() => Task.CompletedTask);
 				int t = await inv.InvokeAsync(() => 5);
 			}
@@ -42,6 +44,8 @@ public class LanguageVersionTests
 		"InvokeAsync<int>(System.Func<System.Threading.Tasks.Task<int>>)",
 		"Invoke(System.Func<System.Threading.Tasks.Task>)",
 		"Invoke<int>(System.Func<System.Threading.Tasks.Task<int>>)",
+		"Invoke(System.Func<System.Threading.Tasks.Task>, System.Threading.CancellationToken)",
+		"Invoke<int>(System.Func<System.Threading.Tasks.Task<int>>, System.Threading.CancellationToken)",
 		"InvokeAsync(System.Func<System.Threading.Tasks.Task>)",
 		"InvokeAsync<int>(System.Func<int>)",
 	];
