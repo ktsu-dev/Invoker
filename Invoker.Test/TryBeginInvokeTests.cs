@@ -647,4 +647,80 @@ public class TryBeginInvokeTests
 
 		Assert.IsTrue(ran);
 	}
+	[TestMethod]
+	public void HandlerThatPostsAThrowingActionIsCalledOncePerPump()
+	{
+		Invoker invoker = new();
+		int handlerCalls = 0;
+		int depth = 0;
+		int maxDepth = 0;
+
+		invoker.BeginInvokeFailed += (_, _) =>
+		{
+			depth++;
+			maxDepth = Math.Max(maxDepth, depth);
+			handlerCalls++;
+
+			// Capped so that, if reporting recursed, the test fails rather than overflowing the stack.
+			if (handlerCalls < 100)
+			{
+				invoker.TryBeginInvoke(() => throw new InvalidOperationException("handler's own action"));
+			}
+
+			depth--;
+		};
+
+		Thread producer = new(() => invoker.TryBeginInvoke(() => throw new InvalidOperationException("queued")));
+		producer.Start();
+		producer.Join();
+
+		invoker.DoInvokes();
+
+		Assert.AreEqual(1, handlerCalls, "One pump should report the queued failure once, not the failures of the handler's own action too.");
+		Assert.AreEqual(1, maxDepth, "A failure raised while a report runs must not be reported nested inside it.");
+
+		invoker.DoInvokes();
+
+		Assert.AreEqual(2, handlerCalls, "The next pump should report the handler action's failure exactly once.");
+
+		invoker.DoInvokes();
+
+		Assert.AreEqual(3, handlerCalls);
+		Assert.AreEqual(1, maxDepth);
+	}
+
+	[TestMethod]
+	public void HandlerThatPostsAThrowingActionOutsideAPumpIsReportedByTheNextPump()
+	{
+		Invoker invoker = new();
+		List<string> failures = [];
+		invoker.BeginInvokeFailed += (_, e) =>
+		{
+			failures.Add(e.Exception.Message);
+			if (failures.Count < 100)
+			{
+				invoker.TryBeginInvoke(() => throw new InvalidOperationException($"retry {failures.Count}"));
+			}
+		};
+
+		invoker.TryBeginInvoke(() => throw new InvalidOperationException("inline"));
+
+		Assert.AreEqual("inline", string.Join(", ", failures), "The inline failure is reported at once, the handler action's failure is not.");
+
+		invoker.DoInvokes();
+
+		Assert.AreEqual("inline, retry 1", string.Join(", ", failures), "The deferred failure should be reported by the next pump.");
+	}
+
+	[TestMethod]
+	public void HandlerOnTheOwnerThreadStillRunsItsActionInline()
+	{
+		Invoker invoker = new();
+		bool ran = false;
+		invoker.BeginInvokeFailed += (_, _) => invoker.TryBeginInvoke(() => ran = true);
+
+		invoker.TryBeginInvoke(() => throw new InvalidOperationException("inline"));
+
+		Assert.IsTrue(ran, "Only the report of a failure is deferred; the handler's action itself still runs at once.");
+	}
 }

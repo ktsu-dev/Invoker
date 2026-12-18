@@ -71,6 +71,19 @@ public class Invoker(int beginInvokeCapacity)
 	private List<Exception>? pumpFailures;
 
 	/// <summary>
+	/// Whether <see cref="BeginInvokeFailed"/> is being raised on the owner thread. Read and written only there.
+	/// </summary>
+	private bool isReporting;
+
+	/// <summary>
+	/// Failures of actions that <see cref="TryBeginInvoke(Action)"/> ran inline while a report was
+	/// running, for example from a <see cref="BeginInvokeFailed"/> handler, or <see langword="null"/>
+	/// while there are none. The next <see cref="DoInvokes"/> reports them, so a handler whose own action
+	/// fails is raised again once per pump rather than recursively. Read and written only on the owner thread.
+	/// </summary>
+	private List<Exception>? deferredFailures;
+
+	/// <summary>
 	/// Cancelled by <see cref="Shutdown"/>. Every queued <see cref="Invoke(Action)"/> and
 	/// <see cref="InvokeAsync(Action)"/> task is created with this token, or with one linked to it, so
 	/// shutting down cancels them all without the owner having to find each one.
@@ -569,7 +582,10 @@ public class Invoker(int beginInvokeCapacity)
 	/// never comes back out of <see cref="TryBeginInvoke(Action)"/> to the code that called it. A queued
 	/// action's failure is reported by the pump that runs it. An action run inline on the owner thread,
 	/// outside a pump, is reported at once: <see cref="BeginInvokeFailed"/> is raised, or, with no handler
-	/// attached, an <see cref="AggregateException"/> is thrown, as <see cref="DoInvokes"/> would.
+	/// attached, an <see cref="AggregateException"/> is thrown, as <see cref="DoInvokes"/> would. The
+	/// exception is an action run inline from a <see cref="BeginInvokeFailed"/> handler: its failure is
+	/// reported by the next <see cref="DoInvokes"/>, so a handler whose action keeps failing is raised
+	/// once per pump instead of recursing until the stack overflows.
 	/// </para>
 	/// <para>
 	/// After <see cref="Shutdown"/>, a call from another thread queues nothing and returns
@@ -593,6 +609,13 @@ public class Invoker(int beginInvokeCapacity)
 			try
 			{
 				func();
+			}
+			catch (Exception ex) when (isReporting)
+			{
+				// Reporting it now would raise the handler again from inside itself: a handler that posts
+				// an action which fails again would recurse until the stack overflows. Leave it for the
+				// next pump, as a queued action's failure would be.
+				(deferredFailures ??= []).Add(ex);
 			}
 			catch (Exception ex)
 			{
@@ -663,7 +686,10 @@ public class Invoker(int beginInvokeCapacity)
 		bool outerIsPumping = isPumping;
 		List<Exception>? outerFailures = pumpFailures;
 		isPumping = true;
-		pumpFailures = null;
+
+		// Failures deferred while an earlier report ran are reported by this pump, ahead of its own.
+		pumpFailures = deferredFailures;
+		deferredFailures = null;
 		List<Exception>? failures;
 		try
 		{
@@ -738,20 +764,32 @@ public class Invoker(int beginInvokeCapacity)
 		// with the failure it was handling, at the end.
 		Delegate[] subscribers = handler.GetInvocationList();
 		List<Exception>? handlerFailures = null;
-		foreach (Exception failure in failures)
+
+		// While the handlers run, a failing action they run inline through TryBeginInvoke is deferred to
+		// the next pump instead of reported from inside this report.
+		bool outerIsReporting = isReporting;
+		isReporting = true;
+		try
 		{
-			BeginInvokeFailedEventArgs args = new(failure);
-			foreach (EventHandler<BeginInvokeFailedEventArgs> subscriber in subscribers.Cast<EventHandler<BeginInvokeFailedEventArgs>>())
+			foreach (Exception failure in failures)
 			{
-				try
+				BeginInvokeFailedEventArgs args = new(failure);
+				foreach (EventHandler<BeginInvokeFailedEventArgs> subscriber in subscribers.Cast<EventHandler<BeginInvokeFailedEventArgs>>())
 				{
-					subscriber(this, args);
-				}
-				catch (Exception ex)
-				{
-					(handlerFailures ??= []).AddRange([ex, failure]);
+					try
+					{
+						subscriber(this, args);
+					}
+					catch (Exception ex)
+					{
+						(handlerFailures ??= []).AddRange([ex, failure]);
+					}
 				}
 			}
+		}
+		finally
+		{
+			isReporting = outerIsReporting;
 		}
 
 		if (handlerFailures is not null)
