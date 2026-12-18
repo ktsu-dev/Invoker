@@ -2,7 +2,9 @@
 
 Changes since v1.6.1:
 
+- Defer a failure raised inside a BeginInvokeFailed report to the next pump [patch] (Claude)
 - Add Invoke(Func\<Task\>, CancellationToken) and Invoke\<T\>(Func\<Task\<T\>\>, CancellationToken) [patch] (Claude)
+- [patch] Bound each DoInvokes pump by one submission number, not two queue counts (Claude)
 
 ## v1.6.1 (patch)
 
