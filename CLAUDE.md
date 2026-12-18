@@ -18,7 +18,7 @@ The library consists of a single class `Invoker` in `Invoker/Invoker.cs`:
 
 - Created on an "owner thread" and captures that thread's ID
 - Maintains a `ConcurrentQueue` of tasks for `Invoke`/`InvokeAsync` and a bounded lock-free queue of actions for `TryBeginInvoke`
-- Stamps every queued item with a shared submission number, and `DoInvokes()` merges the two queues by it, so work runs in submission order across both APIs
+- Stamps every queued item with a shared submission number, and `DoInvokes()` merges the two queues by it, so work runs in submission order across both APIs. A pump runs only work numbered at or below the submission number it read on entry (peeking each head before taking it), which both keeps a fast producer from holding it forever and stops a later submission overtaking an earlier one from the same thread (#83)
 - When `Invoke`/`InvokeAsync` is called from the owner thread, executes immediately
 - When called from other threads, queues the task and blocks/awaits until `DoInvokes()` processes it
 - `DoInvokes()` must be called on the owner thread (typically in a main loop) to process queued tasks

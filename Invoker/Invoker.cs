@@ -648,11 +648,13 @@ public class Invoker(int beginInvokeCapacity)
 			return;
 		}
 
-		// Run only the work that was queued when the pump started. Everything dequeued frees a slot, so
-		// a producer posting at least as fast as the owner runs its actions would otherwise keep this
-		// call from ever returning, freezing the owner's loop and starving the task queue below.
-		int beginInvokeBudget = BeginInvokeQueue.Count;
-		int taskBudget = TaskQueue.Count;
+		// Run only the work submitted before the pump started. Everything dequeued frees a slot, so a
+		// producer posting at least as fast as the owner runs its actions would otherwise keep this call
+		// from ever returning, freezing the owner's loop and starving the task queue below. The bound is
+		// one submission number rather than a count per queue: two counts are read at two different
+		// moments, so a thread's TryBeginInvoke could miss the first count while the Invoke it made next
+		// made the second, and the later work would run a whole pump ahead of the earlier.
+		long cutoff = Volatile.Read(ref submissionSequence);
 
 		// A fire-and-forget action has no caller to hand its exception back to, so RunPendingWork catches
 		// it rather than let it abort the pump: an escaping exception would skip the rest of both
@@ -667,7 +669,7 @@ public class Invoker(int beginInvokeCapacity)
 		List<Exception>? failures;
 		try
 		{
-			RunPendingWork(beginInvokeBudget, taskBudget);
+			RunPendingWork(cutoff);
 		}
 		finally
 		{
@@ -686,20 +688,21 @@ public class Invoker(int beginInvokeCapacity)
 	/// Runs the work <see cref="DoInvokes"/> took on, collecting <see cref="TryBeginInvoke(Action)"/>
 	/// failures into <see cref="pumpFailures"/>.
 	/// </summary>
-	/// <param name="beginInvokeBudget">How many <see cref="TryBeginInvoke(Action)"/> actions this pump may run.</param>
-	/// <param name="taskBudget">How many <see cref="Invoke(Action)"/> and <see cref="InvokeAsync(Action)"/> tasks this pump may run.</param>
+	/// <param name="cutoff">The last submission number this pump may run; anything numbered higher waits for the next pump.</param>
 	[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A fire-and-forget action can throw anything, and every failure is reported through BeginInvokeFailed or an AggregateException once the pump's work has run.")]
-	private void RunPendingWork(int beginInvokeBudget, int taskBudget)
+	private void RunPendingWork(long cutoff)
 	{
 		// Merge the two queues by submission number. Each queue is FIFO, and a thread takes its
 		// number before it enqueues, so taking the lower-numbered head each time runs one thread's
-		// work in the order that thread submitted it, whichever API it went through.
-		bool haveAction = TryTakeAction(ref beginInvokeBudget, out (long Sequence, Action Action) nextAction);
-		bool haveTask = TryTakeTask(ref taskBudget, out (long Sequence, Task Task) nextTask);
+		// work in the order that thread submitted it, whichever API it went through. A head numbered
+		// above the cutoff stays queued, so peek before taking it.
+		bool haveAction = TryPeekAction(cutoff, out (long Sequence, Action Action) nextAction);
+		bool haveTask = TryPeekTask(cutoff, out (long Sequence, Task Task) nextTask);
 		while (haveAction || haveTask)
 		{
 			if (haveAction && (!haveTask || nextAction.Sequence < nextTask.Sequence))
 			{
+				BeginInvokeQueue.TryDequeue(out _);
 				try
 				{
 					nextAction.Action();
@@ -709,12 +712,13 @@ public class Invoker(int beginInvokeCapacity)
 					(pumpFailures ??= []).Add(ex);
 				}
 
-				haveAction = TryTakeAction(ref beginInvokeBudget, out nextAction);
+				haveAction = TryPeekAction(cutoff, out nextAction);
 			}
 			else
 			{
+				TaskQueue.TryDequeue(out _);
 				RunQueuedTask(nextTask.Task);
-				haveTask = TryTakeTask(ref taskBudget, out nextTask);
+				haveTask = TryPeekTask(cutoff, out nextTask);
 			}
 		}
 	}
@@ -898,13 +902,12 @@ public class Invoker(int beginInvokeCapacity)
 	private long NextSequence() => Interlocked.Increment(ref submissionSequence);
 
 	/// <summary>
-	/// Dequeues the next <see cref="TryBeginInvoke(Action)"/> action, if the pump's budget allows one.
+	/// Reads the next <see cref="TryBeginInvoke(Action)"/> action without dequeuing it, if it was submitted by the pump's cutoff.
 	/// </summary>
-	private bool TryTakeAction(ref int budget, out (long Sequence, Action Action) item)
+	private bool TryPeekAction(long cutoff, out (long Sequence, Action Action) item)
 	{
-		if (budget > 0 && BeginInvokeQueue.TryDequeue(out item))
+		if (BeginInvokeQueue.TryPeek(out item) && item.Sequence <= cutoff)
 		{
-			budget--;
 			return true;
 		}
 
@@ -913,13 +916,12 @@ public class Invoker(int beginInvokeCapacity)
 	}
 
 	/// <summary>
-	/// Dequeues the next <see cref="Invoke(Action)"/> or <see cref="InvokeAsync(Action)"/> task, if the pump's budget allows one.
+	/// Reads the next <see cref="Invoke(Action)"/> or <see cref="InvokeAsync(Action)"/> task without dequeuing it, if it was submitted by the pump's cutoff.
 	/// </summary>
-	private bool TryTakeTask(ref int budget, out (long Sequence, Task Task) item)
+	private bool TryPeekTask(long cutoff, out (long Sequence, Task Task) item)
 	{
-		if (budget > 0 && TaskQueue.TryDequeue(out item))
+		if (TaskQueue.TryPeek(out item) && item.Sequence <= cutoff)
 		{
-			budget--;
 			return true;
 		}
 
