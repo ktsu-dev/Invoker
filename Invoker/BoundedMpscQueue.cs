@@ -157,6 +157,30 @@ internal sealed class BoundedMpscQueue<T>
 		}
 	}
 
+	/// <summary>
+	/// Attempts to return the oldest element in the queue without removing it.
+	/// </summary>
+	/// <remarks>
+	/// Only the single consumer may call this: with another consumer dequeuing at the same time, the
+	/// element returned could be taken before the caller acts on it.
+	/// </remarks>
+	/// <param name="item">When this method returns <see langword="true"/>, contains the oldest element; otherwise the default value.</param>
+	/// <returns><see langword="true"/> if an element was available; <see langword="false"/> if the queue was empty.</returns>
+	public bool TryPeek(out T? item)
+	{
+		long pos = Volatile.Read(ref dequeuePos);
+		int index = (int)pos & mask;
+		if (Volatile.Read(ref buffer[index].Sequence) == pos + 1)
+		{
+			item = buffer[index].Item;
+			return true;
+		}
+
+		// The cell has not been published yet: the queue is empty.
+		item = default;
+		return false;
+	}
+
 	private static int NextPower2(int v)
 	{
 		v--;

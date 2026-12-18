@@ -348,6 +348,47 @@ public class TryBeginInvokeTests
 	}
 
 	[TestMethod]
+	public void TryBeginInvokeThenInvokeAsyncFromOneThreadRunInSubmissionOrderWhileOwnerPumps()
+	{
+		// Each pair is submitted B first, A second, while the owner pumps concurrently. A pump that
+		// bounded each queue by its own count, read one after the other, could miss B in the first
+		// count and take A in the second, running A a whole pump before B (#83).
+		const int pairs = 50_000;
+		Invoker invoker = new(pairs * 2);
+		int[] actionRanAt = new int[pairs];
+		int[] taskRanAt = new int[pairs];
+		int ran = 0;
+		Task[] tasks = new Task[pairs];
+		bool producerDone = false;
+
+		Thread producer = new(() =>
+		{
+			for (int i = 0; i < pairs; i++)
+			{
+				int captured = i;
+				Assert.IsTrue(invoker.TryBeginInvoke(() => actionRanAt[captured] = ++ran), "The queue is sized to hold every action.");
+				tasks[i] = invoker.InvokeAsync(() => taskRanAt[captured] = ++ran);
+			}
+
+			Volatile.Write(ref producerDone, true);
+		});
+		producer.Start();
+
+		while (!Volatile.Read(ref producerDone))
+		{
+			invoker.DoInvokes();
+		}
+
+		producer.Join();
+		invoker.DoInvokes();
+
+		Assert.IsTrue(Task.WaitAll(tasks, TimeSpan.FromSeconds(10)), "Every InvokeAsync task should complete.");
+		int violations = Enumerable.Range(0, pairs).Count(i => taskRanAt[i] < actionRanAt[i]);
+		int firstViolation = Enumerable.Range(0, pairs).FirstOrDefault(i => taskRanAt[i] < actionRanAt[i], -1);
+		Assert.AreEqual(0, violations, $"Work from one thread should run in the order it was submitted; first out of order: pair {firstViolation}.");
+	}
+
+	[TestMethod]
 	public void DoInvokesReturnsWhileProducerKeepsPosting()
 	{
 		const int capacity = 64;
