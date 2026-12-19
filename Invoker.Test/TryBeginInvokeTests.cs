@@ -403,7 +403,10 @@ public class TryBeginInvokeTests
 		bool producerStillRunning = !flood.WatchdogFired;
 
 		Assert.IsTrue(producerStillRunning, "DoInvokes should return while the producer is still posting, not only once it stops.");
-		Assert.IsLessThanOrEqualTo(capacity, flood.Ran, "One pump should run no more actions than were queued when it started.");
+		// The pump runs work submitted before it started, and a submission takes its number before it
+		// is enqueued. So besides the full queue, the producer can hold one numbered action that it
+		// enqueues once the pump frees a slot, and that action belongs to this pump too.
+		Assert.IsLessThanOrEqualTo(capacity + 1, flood.Ran, "One pump should run no more actions than were submitted when it started.");
 		Assert.IsTrue(invokeRan, "An Invoke pending when the pump started should run in that same pump.");
 		Assert.IsTrue(worker.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken), "The thread blocked in Invoke should be released.");
 	}
