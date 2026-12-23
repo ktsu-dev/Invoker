@@ -3,6 +3,7 @@
 namespace ktsu.Invoker.Test;
 
 using System;
+using System.Diagnostics;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,6 +26,7 @@ public class DemoTests
 		Assert.IsNotNull(main, "The demo has no Main method.");
 
 		Exception? failure = null;
+		object? returned = null;
 
 		// A dedicated thread with no SynchronizationContext, as a console app's Main has, so the demo
 		// runs the way `dotnet run` runs it. Background, so a deadlocked demo can't keep the test host alive.
@@ -32,21 +34,12 @@ public class DemoTests
 		{
 			try
 			{
-				object? returned = main.Invoke(null, null);
-				if (returned is Task task)
-				{
-					task.GetAwaiter().GetResult();
-				}
+				returned = main.Invoke(null, null);
 			}
 			catch (TargetInvocationException ex)
 			{
+				// What the demo itself throws arrives wrapped; report it as the test's failure.
 				failure = ex.InnerException ?? ex;
-			}
-#pragma warning disable CA1031 // Report whatever the demo throws as the test's failure
-			catch (Exception ex)
-#pragma warning restore CA1031
-			{
-				failure = ex;
 			}
 		})
 		{
@@ -54,10 +47,18 @@ public class DemoTests
 			Name = "Demo owner thread",
 		};
 
+		Stopwatch elapsed = Stopwatch.StartNew();
 		thread.Start();
 		bool finished = thread.Join(DemoTimeout);
 
 		Assert.IsTrue(finished, $"The demo did not finish within {DemoTimeout.TotalSeconds} s: it deadlocked.");
 		Assert.IsNull(failure, $"The demo threw: {failure}");
+
+		// An async Main returns its task once it first yields, so wait for the rest of it within the same budget.
+		if (returned is Task task)
+		{
+			TimeSpan remaining = DemoTimeout - elapsed.Elapsed;
+			Assert.IsTrue(task.Wait(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero), $"The demo did not finish within {DemoTimeout.TotalSeconds} s: it deadlocked.");
+		}
 	}
 }
