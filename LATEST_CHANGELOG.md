@@ -1,9 +1,6 @@
-## v1.6.2 (patch)
+## v1.6.3-pre.1 (prerelease)
 
-Changes since v1.6.1:
+Changes since v1.6.2:
 
-- Allow the producer's one in-flight submission in the pump-bound test [patch] (Claude)
-- Defer a failure raised inside a BeginInvokeFailed report to the next pump [patch] (Claude)
-- Add Invoke(Func\<Task\>, CancellationToken) and Invoke\<T\>(Func\<Task\<T\>\>, CancellationToken) [patch] (Claude)
-- [patch] Bound each DoInvokes pump by one submission number, not two queue counts (Claude)
+- Bump Polyfill from 12.0.0 to 12.1.0 (dependabot[bot])
 
