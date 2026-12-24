@@ -722,10 +722,20 @@ public class Invoker(int beginInvokeCapacity)
 		// number before it enqueues, so taking the lower-numbered head each time runs one thread's
 		// work in the order that thread submitted it, whichever API it went through. A head numbered
 		// above the cutoff stays queued, so peek before taking it.
-		bool haveAction = TryPeekAction(cutoff, out (long Sequence, Action Action) nextAction);
-		bool haveTask = TryPeekTask(cutoff, out (long Sequence, Task Task) nextTask);
-		while (haveAction || haveTask)
+		//
+		// Both heads are peeked afresh before every item, never carried over from an earlier one. The
+		// item just run can change either queue: a nested DoInvokes takes items off both, and Shutdown
+		// empties them. Only this thread dequeues, and nothing runs between the peek and the dequeue
+		// below, so the item dequeued is always the one peeked (#126).
+		while (true)
 		{
+			bool haveAction = TryPeekAction(cutoff, out (long Sequence, Action Action) nextAction);
+			bool haveTask = TryPeekTask(cutoff, out (long Sequence, Task Task) nextTask);
+			if (!haveAction && !haveTask)
+			{
+				return;
+			}
+
 			if (haveAction && (!haveTask || nextAction.Sequence < nextTask.Sequence))
 			{
 				BeginInvokeQueue.TryDequeue(out _);
@@ -737,14 +747,11 @@ public class Invoker(int beginInvokeCapacity)
 				{
 					(pumpFailures ??= []).Add(ex);
 				}
-
-				haveAction = TryPeekAction(cutoff, out nextAction);
 			}
 			else
 			{
 				TaskQueue.TryDequeue(out _);
 				RunQueuedTask(nextTask.Task);
-				haveTask = TryPeekTask(cutoff, out nextTask);
 			}
 		}
 	}
